@@ -1,17 +1,23 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/terms/" xml:lang="ru">
+<?xml version='1.0' encoding='utf-8'?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="ru">
   <id>https://8bitkina.github.io/morning-edition/catalog.xml</id>
   <title>Восьмибитник</title>
-  <updated>2026-11-30T21:00:00Z</updated>
-  <author><name>Восьмибитник</name></author>
-  <link rel="self" href="https://8bitkina.github.io/morning-edition/catalog.xml" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
-  <link rel="start" href="https://8bitkina.github.io/morning-edition/catalog.xml" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+  <updated>2026-11-30T22:03:43+00:00</updated>
+  <author>
+    <name>Восьмибитник</name>
+  </author>
+  <link rel="self" href="https://8bitkina.github.io/morning-edition/catalog.xml" type="application/atom+xml;profile=opds-catalog;kind=acquisition" />
+  <link rel="start" href="https://8bitkina.github.io/morning-edition/catalog.xml" type="application/atom+xml;profile=opds-catalog;kind=acquisition" />
+  <entry>
+    <id>urn:uuid:7116c615-bed1-5b39-be6c-0f58cf9d0646</id>
+    <title>Восьмибитник — 01.12.2026</title>
+    <updated>2026-12-01T08:00:00+03:00</updated>
+    <link rel="http://opds-spec.org/acquisition/open-access" href="https://8bitkina.github.io/morning-edition/issues/2026-12-01.epub" type="application/epub+zip" />
+  </entry>
   <entry>
     <id>urn:uuid:0d929b36-b93e-4e16-a4cc-bc315d32e7bd</id>
-    <title>Восьмибитник — выпуск 1</title>
+    <title>Восьмибитник — пробный выпуск</title>
     <updated>2026-11-30T21:00:00Z</updated>
-    <dc:language>ru</dc:language>
-    <summary>Пробный выпуск с обложкой, иллюстрацией и короткой заметкой.</summary>
-    <link rel="http://opds-spec.org/acquisition/open-access" href="https://8bitkina.github.io/morning-edition/vosmibitnik-pilot.epub" type="application/epub+zip"/>
+    <link rel="http://opds-spec.org/acquisition/open-access" href="https://8bitkina.github.io/morning-edition/vosmibitnik-pilot.epub" type="application/epub+zip" />
   </entry>
 </feed>

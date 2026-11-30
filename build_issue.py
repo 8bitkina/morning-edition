@@ -4,6 +4,7 @@ import argparse
 import html
 import io
 import json
+import os
 import re
 import shutil
 import uuid
@@ -209,16 +210,18 @@ def main():
     shutil.copyfile(ROOT / PILOT, site / PILOT)
     editorial = ROOT / f'editorial-{now.date()}.txt'
     target = issues / f'{now.date()}-redaktsiya.epub'
-    if editorial.exists() and not target.exists():
+    if not editorial.exists() or os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch':
+        from auto_editorial import generate
+        generated = site.parent / f'generated-{now.date()}.txt'
+        generated.write_text(generate(now), encoding='utf-8')
+        read_editorial(generated)
+        print(f'Автоматическая редакция проверена: {len(generated.read_text().split())} слов', flush=True)
+        if not editorial.exists():
+            editorial = generated
+    if not target.exists():
         with ZipFile(ROOT / PILOT) as pilot:
             data = build_epub(now, pilot.read('OEBPS/nils.jpg'), editorial)
         target.write_bytes(data)
-    if not target.exists():
-        archived = sorted(path for path in issues.glob('*.epub') if ISSUE_PATH.fullmatch(f'issues/{path.name}'))
-        if not archived:
-            raise RuntimeError('Пока нет готовых выпусков для публикации.')
-        target = archived[-1]
-        print(f'На {now.date()} редакционный текст не подготовлен. В каталоге остаётся последний выпуск.', flush=True)
     with ZipFile(target) as epub:
         first = epub.infolist()[0]
         if first.filename != 'mimetype' or first.compress_type != ZIP_STORED or epub.testzip():

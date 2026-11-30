@@ -3,8 +3,8 @@ name: Восьмибитник — ежедневный выпуск
 on:
   workflow_dispatch:
   schedule:
-    # 07:15 in Moscow (UTC+3), every day.
-    - cron: '15 4 * * *'
+    # 06:55 in Moscow (UTC+3), every day.
+    - cron: '55 3 * * *'
 
 concurrency:
   group: vosmibitnik-pages
@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: write
     outputs:

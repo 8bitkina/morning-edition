@@ -210,14 +210,19 @@ def main():
     shutil.copyfile(ROOT / PILOT, site / PILOT)
     editorial = ROOT / f'editorial-{now.date()}.txt'
     target = issues / f'{now.date()}-redaktsiya.epub'
-    if not editorial.exists() or os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch':
+    if (not editorial.exists() and not target.exists()) or os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch':
         from auto_editorial import generate
         generated = site.parent / f'generated-{now.date()}.txt'
-        generated.write_text(generate(now), encoding='utf-8')
-        read_editorial(generated)
-        print(f'Автоматическая редакция проверена: {len(generated.read_text().split())} слов', flush=True)
-        if not editorial.exists():
-            editorial = generated
+        manuscript = generate(now)
+        generated.write_text(manuscript, encoding='utf-8')
+        with ZipFile(ROOT / PILOT) as pilot:
+            generated_epub = build_epub(now, pilot.read('OEBPS/nils.jpg'), generated)
+        with ZipFile(io.BytesIO(generated_epub)) as epub:
+            if epub.testzip():
+                raise RuntimeError('Автоматический EPUB не прошёл проверку архива')
+        print(f'Автоматическая редакция и EPUB проверены: {len(manuscript.split())} слов', flush=True)
+        if not editorial.exists() and not target.exists():
+            target.write_bytes(generated_epub)
     if not target.exists():
         with ZipFile(ROOT / PILOT) as pilot:
             data = build_epub(now, pilot.read('OEBPS/nils.jpg'), editorial)

@@ -208,8 +208,18 @@ def wait_for_server(process):
     raise RuntimeError('Модель не успела запуститься')
 
 
-def write_column(key, stories, today, retry=False):
+def write_column(key, stories, today, retry=False, part=None):
     title, minimum, instruction = COLUMNS[key]
+    if part == 'explanation':
+        instruction = ('Это начало большой научно-познавательной статьи. Объясни сам механизм: '
+                       'что изучали, как это работает, какой результат следует из материала. '
+                       'Разверни две разные мысли в 3–4 абзацах.')
+        minimum = 105
+    if part == 'context':
+        instruction = ('Это продолжение той же статьи. Выбери новый угол: почему сравнение '
+                       'или метод полезны и где граница вывода. Не пересказывай ход опыта '
+                       'и не повторяй вводную часть. Напиши 3 законченных абзаца.')
+        minimum = 95
     limits = {'world': 760, 'local': 360, 'feature': 1000, 'mix': 380,
               'fact': 245, 'humor': 245, 'leisure': 245}
     expected = {'world': 'Мир', 'local': 'Ярославль', 'feature': 'Наука'}
@@ -290,7 +300,13 @@ def write_sections(stories, today):
     def checked(key):
         for retry in (False, True):
             try:
-                result = write_column(key, stories, today, retry)
+                if key == 'feature':
+                    lead = write_column(key, stories, today, retry, part='explanation')
+                    continuation = write_column(key, stories, today, retry, part='context')
+                    result = {'paragraphs': lead['paragraphs'] + continuation['paragraphs'],
+                              'sources': sorted(set(lead['sources'] + continuation['sources']))}
+                else:
+                    result = write_column(key, stories, today, retry)
                 check_prose(key, result['paragraphs'])
                 return result
             except (ValueError, TimeoutError) as error:

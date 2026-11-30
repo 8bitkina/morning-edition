@@ -1,0 +1,74 @@
+name: Восьмибитник — ежедневный выпуск
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 07:15 in Moscow (UTC+3), every day.
+    - cron: '15 4 * * *'
+
+concurrency:
+  group: vosmibitnik-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      issue_url: ${{ steps.build.outputs.issue_url }}
+      issue_sha256: ${{ steps.build.outputs.issue_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Собрать EPUB, обновить каталог и сохранить архив
+        id: build
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          python3 build_issue.py --output _site
+          ISSUE_URL=$(python3 -c 'from xml.etree import ElementTree as E; r=E.parse("_site/catalog.xml"); n={"a":"http://www.w3.org/2005/Atom"}; print(r.find("a:entry/a:link", n).attrib["href"])')
+          echo "issue_url=$ISSUE_URL" >> "$GITHUB_OUTPUT"
+          echo "issue_sha256=$(sha256sum "_site/issues/${ISSUE_URL##*/}" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          mkdir -p issues
+          cp _site/issues/*.epub issues/
+          cp _site/catalog.xml catalog.xml
+          git add -- catalog.xml issues/
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Опубликовать выпуск Восьмибитника'
+            git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Опубликовать в GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Проверить публичный каталог и выпуск
+        env:
+          PAGES_URL: ${{ steps.deployment.outputs.page_url }}
+          ISSUE_EXPECTED: ${{ needs.build.outputs.issue_url }}
+          ISSUE_SHA256: ${{ needs.build.outputs.issue_sha256 }}
+        run: |
+          set -euo pipefail
+          curl --retry 4 --retry-all-errors --retry-delay 5 --max-time 15 -fsSL "${PAGES_URL%/}/catalog.xml?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -o catalog.xml
+          ISSUE_URL=$(python3 -c 'from xml.etree import ElementTree as E; r=E.parse("catalog.xml"); n={"a":"http://www.w3.org/2005/Atom"}; print(r.find("a:entry/a:link", n).attrib["href"])')
+          test "$ISSUE_URL" = "$ISSUE_EXPECTED"
+          curl --retry 4 --retry-all-errors --retry-delay 5 --max-time 20 -fsSL "$ISSUE_URL" -o issue.epub
+          printf '%s  issue.epub\n' "$ISSUE_SHA256" | sha256sum -c -
+          unzip -tq issue.epub

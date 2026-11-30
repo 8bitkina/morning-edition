@@ -8,9 +8,7 @@ import re
 import shutil
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
@@ -24,19 +22,13 @@ MOSCOW = ZoneInfo('Europe/Moscow')
 ATOM = 'http://www.w3.org/2005/Atom'
 ACQUISITION = 'http://opds-spec.org/acquisition/open-access'
 CATALOG_TYPE = 'application/atom+xml;profile=opds-catalog;kind=acquisition'
-WORLD = (
-    ('Интерфакс', 'https://www.interfax.ru/rss'),
-    ('ТАСС', 'https://tass.ru/rss/v2.xml'),
-)
-LOCAL = (('76.RU', 'https://76.ru/rss-feeds/rss.xml'),)
-SCIENCE = (('N + 1', 'https://nplus1.ru/rss'),)
 WEATHER_URL = (
     'https://api.open-meteo.com/v1/forecast?latitude=57.63&longitude=39.87'
     '&daily=temperature_2m_max,temperature_2m_min&timezone=Europe%2FMoscow&forecast_days=1'
 )
 WEEKDAYS = 'понедельник вторник среда четверг пятница суббота воскресенье'.split()
 MONTHS = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split()
-ISSUE_PATH = re.compile(r'issues/(\d{4}-\d{2}-\d{2})\.epub\Z')
+ISSUE_PATH = re.compile(r'issues/(\d{4}-\d{2}-\d{2})(-redaktsiya)?\.epub\Z')
 
 
 def fetch(url):
@@ -48,45 +40,6 @@ def fetch(url):
     return payload
 
 
-def fresh_items(source, now):
-    name, url = source
-    try:
-        feed = ET.fromstring(fetch(url))
-    except (OSError, ValueError, ET.ParseError) as error:
-        print(f'{name}: {error}', flush=True)
-        return []
-
-    items = []
-    for item in feed.findall('./channel/item'):
-        title = ' '.join(html.unescape(item.findtext('title', '')).split()).replace('№', 'номер')
-        link = item.findtext('link', '').strip()
-        try:
-            published = parsedate_to_datetime(item.findtext('pubDate', ''))
-            valid_link = urlparse(link).scheme == 'https' and bool(urlparse(link).hostname)
-        except (ValueError, TypeError):
-            continue
-        if title and valid_link and published.tzinfo and now - timedelta(days=1) <= published <= now:
-            items.append((published, title, link, name))
-    return sorted(items, reverse=True)
-
-
-def news(sources, now, limit):
-    items = [item for source in sources for item in fresh_items(source, now)[:limit]]
-    seen_titles = set()
-    seen_links = set()
-    paragraphs = []
-    for _, title, link, name in sorted(items, reverse=True):
-        normalized = re.sub(r'[^а-яёa-z0-9]+', ' ', title.lower()).strip()
-        if normalized in seen_titles or link in seen_links:
-            continue
-        seen_titles.add(normalized)
-        seen_links.add(link)
-        paragraphs.append(f'<p>{html.escape(title)} <a href="{html.escape(link)}">{name}</a>.</p>')
-        if len(paragraphs) == limit:
-            break
-    return ''.join(paragraphs)
-
-
 def weather(today):
     try:
         result = json.loads(fetch(WEATHER_URL))['daily']
@@ -96,27 +49,35 @@ def weather(today):
     except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
         print(f'Open-Meteo: {error}', flush=True)
         return ''
-    return f'<p>Ярославль. Суточный минимум {low:+d} °C, максимум {high:+d} °C. Прогноз <a href="https://open-meteo.com/">Open-Meteo</a>.</p>'
+    return f'<p>Ярославль. Суточный минимум {low:+d} °C, максимум {high:+d} °C. Прогноз Open-Meteo.</p>'
 
 
-def puzzle(today):
-    # A different arithmetic puzzle through a long calendar cycle.
-    day = today.toordinal()
-    trays = 3 + day % 8
-    first = 4 + day % 17
-    increment = 2 + day % 11
-    last = first + (trays - 1) * increment
-    total = trays * (first + last) // 2
-    question = (
-        f'У Нильса {trays} лотков с литерами. В первом {first} литер, в каждом следующем '
-        f'на {increment} больше, чем в предыдущем. Сколько литер во всех лотках?'
-    )
-    answer = (
-        f'{total}. В последнем лотке {last} литер. Если записать ряд дважды, '
-        f'в прямом и обратном порядке, в каждой из {trays} пар получится {first + last}. '
-        'Остаётся разделить сумму пар пополам.'
-    )
-    return question, answer
+RUBRICS = (
+    'Картина мира', 'За окном', 'Тема номера', 'Калейдоскоп',
+    'Любопытства ради', 'Редакция развлекается', 'Пища для ума', 'На досуге',
+    'Ответ', 'Источники',
+)
+
+
+def read_editorial(path):
+    sections = []
+    for block in re.split(r'^# ', path.read_text(encoding='utf-8'), flags=re.MULTILINE):
+        if not block.strip():
+            continue
+        name, _, body = block.strip().partition('\n')
+        paragraphs = []
+        for paragraph in re.split(r'\n\s*\n|\n(?=## )|(?<=\n)(?=## )', body):
+            for part in paragraph.strip().split('\n'):
+                if part.startswith('## '):
+                    paragraphs.append(f'<h3>{html.escape(part[3:])}</h3>')
+                elif part:
+                    paragraphs.append(f'<p>{html.escape(part)}</p>')
+        if not paragraphs:
+            raise ValueError(f'Пустая рубрика: {name}')
+        sections.append((name, ''.join(paragraphs)))
+    if tuple(name for name, _ in sections) != RUBRICS:
+        raise ValueError(f'Неверный состав рубрик в {path.name}')
+    return sections
 
 
 def xhtml(title, body):
@@ -131,18 +92,15 @@ def title_for(day):
 
 
 def issue_id(day):
-    return 'urn:uuid:' + str(uuid.uuid5(uuid.NAMESPACE_URL, f'{BASE}/issues/{day}.epub'))
+    return 'urn:uuid:' + str(uuid.uuid5(uuid.NAMESPACE_URL, f'{BASE}/issues/{day}-redaktsiya.epub'))
 
 
-def build_epub(now, cover_image):
+def build_epub(now, cover_image, editorial):
     today = now.date()
-    world = news(WORLD, now, 5)
-    local = news(LOCAL, now, 3)
-    science = news(SCIENCE, now, 3)
+    articles = read_editorial(editorial)
     forecast = weather(today)
-    if not (world or local or science or forecast):
-        raise RuntimeError('Все источники недоступны. Опубликованный выпуск сохранён.')
-    question, answer = puzzle(today)
+    if forecast:
+        articles[1] = (articles[1][0], forecast + articles[1][1])
     date_label = f'{WEEKDAYS[today.weekday()]}, {today.day} {MONTHS[today.month - 1]} {today.year} года'
     number = (today - date(2026, 12, 1)).days + 1
     sequence = f'Выпуск {number}' if number > 0 else f'Выпуск {today:%d.%m.%Y}'
@@ -151,13 +109,7 @@ def build_epub(now, cover_image):
          f'<p>{date_label.capitalize()}</p><p>{sequence} · 08:00 · Тираж 1 экз.</p>'
          '<p><img src="nils.jpg" width="360" height="241" alt="Кот Нильс" /></p>'
          '<p><em>Издаётся из чистого любопытства</em></p>'),
-        ('Картина мира', world),
-        ('За окном', forecast + local),
-        ('Калейдоскоп', science),
-        ('Пища для ума', f'<p>{question}</p>'),
-        ('Ответ', f'<p>{answer}</p>'),
-    ]
-    sections = [(name, content) for name, content in sections if content]
+    ] + articles
     title = title_for(today)
     identifier = issue_id(today)
     manifest = ''.join(f'<item id="s{i}" href="s{i}.xhtml" media-type="application/xhtml+xml"/>'
@@ -215,15 +167,21 @@ def write_catalog(site, now):
     add(add(feed, 'author'), 'name', NAME)
     for relation in ('self', 'start'):
         add(feed, 'link', rel=relation, href=f'{BASE}/catalog.xml', type=CATALOG_TYPE)
-    for path in sorted((site / 'issues').glob('*.epub'), reverse=True):
+    published_days = set()
+    for path in sorted((site / 'issues').glob('*.epub'),
+                       key=lambda item: (item.name[:10], '-redaktsiya' in item.name), reverse=True):
         relative = path.relative_to(site).as_posix()
         match = ISSUE_PATH.fullmatch(relative)
         if not match:
             continue
         day = date.fromisoformat(match[1])
+        if day in published_days:
+            continue
+        published_days.add(day)
         entry = add(feed, 'entry')
-        add(entry, 'id', issue_id(day))
-        add(entry, 'title', title_for(day))
+        identifier = issue_id(day) if match[2] else 'urn:uuid:' + str(uuid.uuid5(uuid.NAMESPACE_URL, f'{BASE}/{relative}'))
+        add(entry, 'id', identifier)
+        add(entry, 'title', title_for(day) + (' · редакция' if match[2] else ''))
         add(entry, 'updated', f'{day}T08:00:00+03:00')
         add(entry, 'link', rel=ACQUISITION, href=f'{BASE}/{relative}', type='application/epub+zip')
     pilot = add(feed, 'entry')
@@ -249,11 +207,18 @@ def main():
         if ISSUE_PATH.fullmatch(f'issues/{previous.name}'):
             shutil.copyfile(previous, issues / previous.name)
     shutil.copyfile(ROOT / PILOT, site / PILOT)
-    target = issues / f'{now.date()}.epub'
-    if not (ROOT / 'issues' / target.name).exists():
+    editorial = ROOT / f'editorial-{now.date()}.txt'
+    target = issues / f'{now.date()}-redaktsiya.epub'
+    if editorial.exists() and not target.exists():
         with ZipFile(ROOT / PILOT) as pilot:
-            data = build_epub(now, pilot.read('OEBPS/nils.jpg'))
+            data = build_epub(now, pilot.read('OEBPS/nils.jpg'), editorial)
         target.write_bytes(data)
+    if not target.exists():
+        archived = sorted(path for path in issues.glob('*.epub') if ISSUE_PATH.fullmatch(f'issues/{path.name}'))
+        if not archived:
+            raise RuntimeError('Пока нет готовых выпусков для публикации.')
+        target = archived[-1]
+        print(f'На {now.date()} редакционный текст не подготовлен. В каталоге остаётся последний выпуск.', flush=True)
     with ZipFile(target) as epub:
         first = epub.infolist()[0]
         if first.filename != 'mimetype' or first.compress_type != ZIP_STORED or epub.testzip():

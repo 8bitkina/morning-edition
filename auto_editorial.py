@@ -191,7 +191,7 @@ def start_server(directory, log):
     environment = dict(os.environ, LD_LIBRARY_PATH=str(binary.parent))
     return subprocess.Popen(
         [str(binary), '-m', str(model), '--host', '127.0.0.1', '--port', '8765',
-         '--ctx-size', '14336', '--parallel', '1', '--threads', str(min(4, os.cpu_count() or 2))],
+         '--ctx-size', '14336', '--flash-attn', 'on', '--parallel', '1', '--threads', str(min(4, os.cpu_count() or 2))],
         stdout=log, stderr=subprocess.STDOUT, env=environment,
     )
 
@@ -237,7 +237,8 @@ def write_sections(stories, today):
     request = Request(SERVER + '/v1/chat/completions',
                       data=json.dumps(payload, ensure_ascii=False).encode(),
                       headers={'Content-Type': 'application/json'})
-    with urlopen(request, timeout=385) as response:
+    print('Модель начала писать выпуск', flush=True)
+    with urlopen(request, timeout=960) as response:
         choice = json.load(response)['choices'][0]
     if choice['finish_reason'] != 'stop':
         raise ValueError('Модель вернула незавершённый номер')

@@ -2,6 +2,11 @@ name: Восьмибитник — ежедневный выпуск
 
 on:
   workflow_dispatch:
+    inputs:
+      reuse_archive:
+        description: Опубликовать из архива, если сегодняшний выпуск уже собран
+        type: boolean
+        default: false
   schedule:
     # 06:55 in Moscow (UTC+3), every day.
     - cron: '55 3 * * *'
@@ -23,15 +28,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
       - name: Собрать EPUB, обновить каталог и сохранить архив
         id: build
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REUSE_ARCHIVE: ${{ inputs.reuse_archive }}
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/press"
           "$RUNNER_TEMP/press/bin/pip" install --only-binary=:all: Pillow==12.2.0
-          "$RUNNER_TEMP/press/bin/python" build_issue.py --output _site
+          if [[ "$REUSE_ARCHIVE" == "true" ]]; then
+            env GITHUB_EVENT_NAME=archive "$RUNNER_TEMP/press/bin/python" build_issue.py --output _site
+          else
+            "$RUNNER_TEMP/press/bin/python" build_issue.py --output _site
+          fi
           ISSUE_URL=$(python3 -c 'from xml.etree import ElementTree as E; r=E.parse("_site/catalog.xml"); n={"a":"http://www.w3.org/2005/Atom"}; print(r.find("a:entry/a:link", n).attrib["href"])')
           echo "issue_url=$ISSUE_URL" >> "$GITHUB_OUTPUT"
           echo "issue_sha256=$(sha256sum "_site/issues/${ISSUE_URL##*/}" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
@@ -41,7 +52,10 @@ jobs:
           git add -- catalog.xml issues/
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Опубликовать выпуск Восьмибитника'
-            git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"
+            if ! git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"; then
+              git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' pull --rebase origin "$DEFAULT_BRANCH"
+              git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"
+            fi
           fi
       - uses: actions/upload-pages-artifact@v3
         with:

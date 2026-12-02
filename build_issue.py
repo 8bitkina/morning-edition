@@ -4,6 +4,8 @@ import argparse
 import html
 import io
 import json
+import math
+import time
 import os
 import re
 import shutil
@@ -15,6 +17,8 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zoneinfo import ZoneInfo
 
+import press_art
+
 ROOT = Path(__file__).resolve().parent
 BASE = 'https://8bitkina.github.io/morning-edition'
 NAME = 'Восьмибитник'
@@ -25,7 +29,8 @@ ACQUISITION = 'http://opds-spec.org/acquisition/open-access'
 CATALOG_TYPE = 'application/atom+xml;profile=opds-catalog;kind=acquisition'
 WEATHER_URL = (
     'https://api.open-meteo.com/v1/forecast?latitude=57.63&longitude=39.87'
-    '&daily=temperature_2m_max,temperature_2m_min&timezone=Europe%2FMoscow&forecast_days=1'
+    '&daily=temperature_2m_max,temperature_2m_min&hourly=temperature_2m,precipitation_probability,'
+    'wind_speed_10m,weather_code&wind_speed_unit=ms&timezone=Europe%2FMoscow'
 )
 WEEKDAYS = 'понедельник вторник среда четверг пятница суббота воскресенье'.split()
 MONTHS = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split()
@@ -41,16 +46,60 @@ def fetch(url):
     return payload
 
 
+def sky(code):
+    if code in (0, 1, 2, 3):
+        return ('ясно', 'преимущественно ясно', 'переменная облачность', 'пасмурно')[code]
+    for codes, description in (
+        ((45,48),'туман'), ((51,53,55),'морось'), ((56,57),'переохлаждённая морось'),
+        ((61,63,65),'дождь'), ((66,67),'ледяной дождь'), ((71,73,75,77),'снег'),
+        ((80,81,82),'ливневый дождь'), ((85,86),'снежные заряды'), ((95,96,99),'гроза'),
+    ):
+        if code in codes:
+            return description
+    raise ValueError(f'Неизвестный код погоды {code}')
+
+
+def forecast_for(data, today):
+    hourly, daily = data['hourly'], data['daily']
+    if data['utc_offset_seconds'] != 10800 or data['hourly_units']['wind_speed_10m'] != 'm/s':
+        raise ValueError('Неверные часовой пояс или единицы ветра')
+    def number(series, key, i):
+        v = series[key][i]
+        if not isinstance(v,(int,float)) or not math.isfinite(v):
+            raise ValueError(f'Нет данных для {key}')
+        return v
+    date_text = today.isoformat()
+    index = daily['time'].index(date_text)
+    lo, hi = [number(daily,key,index) for key in ('temperature_2m_min','temperature_2m_max')]
+    slots = []
+    for hour in ('08:00','14:00','20:00'):
+        i = hourly['time'].index(date_text+'T'+hour)
+        temp, rain, wind, code = (number(hourly,key,i) for key in
+            ('temperature_2m','precipitation_probability','wind_speed_10m','weather_code'))
+        if not 0 <= rain <= 100 or wind < 0:
+            raise ValueError('Значения вне допустимого диапазона')
+        slots.append((hour,temp,rain,wind,sky(code)))
+    body = [f'<h3>Ярославль · {today.day} {MONTHS[today.month-1]}</h3>',
+            f'<p>За сутки от {press_art.degrees(lo)} до {press_art.degrees(hi)}C.</p>']
+    for hour,temp,rain,wind,description in slots:
+        speed = f'{wind:.1f}'.replace('.', ',')
+        body.append(f'<p><strong>{hour}</strong> · {description}, {press_art.degrees(temp)}C. '
+                    f'Вероятность осадков {rain:.0f}%, ветер {speed} м/с.</p>')
+    body.append('<p><em>Прогноз Open-Meteo. Время московское.</em></p>')
+    return ''.join(body), press_art.temperature_plate(slots)
+
+
 def weather(today):
-    try:
-        result = json.loads(fetch(WEATHER_URL))['daily']
-        if result['time'][0] != today.isoformat():
-            raise ValueError('Нет прогноза на дату выпуска')
-        low, high = (round(result[key][0]) for key in ('temperature_2m_min', 'temperature_2m_max'))
-    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
-        print(f'Open-Meteo: {error}', flush=True)
-        return ''
-    return f'<p>Ярославль. Суточный минимум {low:+d} °C, максимум {high:+d} °C. Прогноз Open-Meteo.</p>'
+    for attempt in range(3):
+        try:
+            url = f'{WEATHER_URL}&start_date={today}&end_date={today}'
+            return forecast_for(json.loads(fetch(url)), today)
+        except (OSError,ValueError,TypeError,KeyError,IndexError) as error:
+            print(f'Open-Meteo: {error}',flush=True)
+            if attempt < 2:
+                time.sleep(2**attempt)
+    return (f'<p>Ярославль · {today:%d.%m.%Y}. К моменту вёрстки получить почасовой '
+            'прогноз Open-Meteo не удалось.</p>', None)
 
 
 RUBRICS = (
@@ -71,6 +120,11 @@ def read_editorial(path):
             for part in paragraph.strip().split('\n'):
                 if part.startswith('## '):
                     paragraphs.append(f'<h3>{html.escape(part[3:])}</h3>')
+                elif part in ('@рисунок растр','@рисунок задача') or part.startswith('@схема '):
+                    paragraphs.append('<p class="art">' + html.escape(part) + '</p>')
+                elif name == 'Источники' and (url := re.search(r'https?://[^\s]+$', part)):
+                    label = part[:url.start()].rstrip('. ')
+                    paragraphs.append(f'<p><a href="{html.escape(url[0],quote=True)}">{html.escape(label or url[0])}</a></p>')
                 elif part:
                     paragraphs.append(f'<p>{html.escape(part)}</p>')
         if not paragraphs:
@@ -84,7 +138,7 @@ def read_editorial(path):
 def xhtml(title, body):
     return f'''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ru"><head><title>{html.escape(title)}</title></head>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ru"><head><title>{html.escape(title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>
 <body>{body}</body></html>'''
 
 
@@ -96,25 +150,76 @@ def issue_id(day):
     return 'urn:uuid:' + str(uuid.uuid5(uuid.NAMESPACE_URL, f'{BASE}/issues/{day}-redaktsiya.epub'))
 
 
-def build_epub(now, cover_image, editorial):
+STYLE = '''
+body { font-family: serif; margin: 0 3%; }
+h2 { text-align: center; border-top: 2px solid black; border-bottom: 1px solid black; padding: .3em 0; }
+h3 { text-align: left; margin: .8em 0 .25em; }
+p { margin: .35em 0; }
+.cover, .plate { text-align: center; }
+img { max-width: 100%; height: auto; }
+.caption { font-style: italic; text-align: left; }
+'''
+
+
+def build_epub(now, editorial):
     today = now.date()
     articles = read_editorial(editorial)
-    forecast = weather(today)
-    if forecast:
-        articles[1] = (articles[1][0], forecast + articles[1][1])
-    date_label = f'{WEEKDAYS[today.weekday()]}, {today.day} {MONTHS[today.month - 1]} {today.year} года'
+    forecast, weather_image = weather(today)
+    images = {}
+    def picture(file, data, caption):
+        images[file] = data
+        return (f'<div class="plate"><p><img src="{file}" alt="{html.escape(caption,quote=True)}" /></p>'
+                f'<p class="caption">{html.escape(caption)}</p></div>')
+    name, body = articles[1]
+    if weather_image:
+        forecast += picture('weather.jpg',weather_image,'Температура в три срока, °C.')
+    articles[1] = (name, forecast + body)
+    topic, feature = articles[2]
+    tree = ET.fromstring('<div>'+feature+'</div>')
+    headline = tree.findtext('h3') or topic
+    marker = tree.find("p[@class='art']")
+    is_print = marker is not None and marker.text == '@рисунок растр'
+    if marker is not None:
+        tree.remove(marker)
+        diagram = None
+        if is_print:
+            diagram = picture('figure.jpg',press_art.screen_plate(),
+                'При одинаковом переходе от света к тени мелкая сетка раньше сливается для глаза в сплошной тон.')
+        elif (marker.text or '').startswith('@схема '):
+            fields = marker.text.removeprefix('@схема ').split(' | ')
+            if len(fields)==3:
+                diagram = picture('figure.jpg',press_art.evidence_plate(fields),'Наблюдение по шагам. '+' · '.join(fields))
+        if diagram:
+            tree.insert(min(3,len(tree)),ET.fromstring(diagram))
+        articles[2] = (topic,''.join(ET.tostring(child,encoding='unicode') for child in tree))
+    name, body = articles[6]
+    marker_html = '<p class="art">@рисунок задача</p>'
+    if marker_html in body:
+        _, _, puzzle_image = press_art.puzzle(today)
+        body = body.replace(marker_html,picture('puzzle.jpg',puzzle_image,'Рисунок к задаче. Решение в конце номера.'))
+        articles[6] = (name,body)
+    date_label = f'{WEEKDAYS[today.weekday()]}, {today.day} {MONTHS[today.month - 1]} {today.year}'
     number = (today - date(2026, 12, 1)).days + 1
     sequence = f'Выпуск {number}' if number > 0 else f'Выпуск {today:%d.%m.%Y}'
-    sections = [
-        ('Обложка', f'<h1>{NAME}</h1><p>Маленькая газета о большом мире</p><hr />'
-         f'<p>{date_label.capitalize()}</p><p>{sequence} · 08:00 · Тираж 1 экз.</p>'
-         '<p><img src="nils.jpg" width="360" height="241" alt="Кот Нильс" /></p>'
-         '<p><em>Издаётся из чистого любопытства</em></p>'),
-    ] + articles
+    images['cover.jpg'] = press_art.cover(today,sequence,date_label,headline,is_print,' '.join(tree.itertext())[:900])
+    alt = html.escape(f'{NAME}. {headline}. {sequence}. {date_label}. Маленькая газета о большом мире. '
+                      '08:00. Тираж 1 экз. Издаётся из чистого любопытства.',quote=True)
+    name, answer = articles[8]
+    answer, label, closing = answer.partition('<h3>От главного редактора</h3>')
+    if label and closing:
+        articles[8] = (name,answer)
+        articles.append(('От главного редактора',closing))
+    if weather_image:
+        source_name, sources = articles[9]
+        articles[9] = (source_name,sources+f'<p><a href="https://open-meteo.com/">Open-Meteo. '
+                       f'Прогноз для Ярославля на {today:%d.%m.%Y}.</a></p>')
+    sections = [('Обложка', f'<p class="cover"><img src="cover.jpg" alt="{alt}" /></p>')] + articles
     title = title_for(today)
     identifier = issue_id(today)
     manifest = ''.join(f'<item id="s{i}" href="s{i}.xhtml" media-type="application/xhtml+xml"/>'
                        for i in range(len(sections)))
+    manifest += ''.join(f'<item id="img-{file.split(".")[0]}" href="{file}" media-type="image/jpeg"/>'
+                        for file in images)
     spine = ''.join(f'<itemref idref="s{i}"/>' for i in range(len(sections)))
     nav = ''.join(
         f'<navPoint id="s{i}" playOrder="{i + 1}"><navLabel><text>{html.escape(name)}</text>'
@@ -125,9 +230,9 @@ def build_epub(now, cover_image, editorial):
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="uid">{identifier}</dc:identifier><dc:title>{title}</dc:title>
 <dc:creator>{NAME}</dc:creator><dc:language>ru</dc:language><dc:date>{today}</dc:date>
-<meta name="cover" content="cover-image"/></metadata>
+<meta name="cover" content="img-cover"/></metadata>
 <manifest><item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
-<item id="cover-image" href="nils.jpg" media-type="image/jpeg"/>{manifest}</manifest>
+<item id="style" href="style.css" media-type="text/css"/>{manifest}</manifest>
 <spine toc="toc">{spine}</spine></package>'''
     toc = f'''<?xml version="1.0" encoding="UTF-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1" xml:lang="ru">
@@ -145,7 +250,9 @@ def build_epub(now, cover_image, editorial):
     result = io.BytesIO()
     with ZipFile(result, 'w', compression=ZIP_DEFLATED) as epub:
         epub.writestr('mimetype', 'application/epub+zip', compress_type=ZIP_STORED)
-        epub.writestr('OEBPS/nils.jpg', cover_image)
+        epub.writestr('OEBPS/style.css', STYLE)
+        for file, data in images.items():
+            epub.writestr('OEBPS/'+file, data)
         for filename, xml in documents.items():
             ET.fromstring(xml)
             epub.writestr(filename, xml)
@@ -215,8 +322,7 @@ def main():
         generated = site.parent / f'generated-{now.date()}.txt'
         manuscript = generate(now)
         generated.write_text(manuscript, encoding='utf-8')
-        with ZipFile(ROOT / PILOT) as pilot:
-            generated_epub = build_epub(now, pilot.read('OEBPS/nils.jpg'), generated)
+        generated_epub = build_epub(now, generated)
         with ZipFile(io.BytesIO(generated_epub)) as epub:
             if epub.testzip():
                 raise RuntimeError('Автоматический EPUB не прошёл проверку архива')
@@ -224,8 +330,7 @@ def main():
         if not editorial.exists() and not target.exists():
             target.write_bytes(generated_epub)
     if not target.exists():
-        with ZipFile(ROOT / PILOT) as pilot:
-            data = build_epub(now, pilot.read('OEBPS/nils.jpg'), editorial)
+        data = build_epub(now, editorial)
         target.write_bytes(data)
     with ZipFile(target) as epub:
         first = epub.infolist()[0]

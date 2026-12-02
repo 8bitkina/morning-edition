@@ -9,6 +9,7 @@ import time
 import os
 import re
 import shutil
+import tempfile
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -133,6 +134,36 @@ def read_editorial(path):
     if tuple(name for name, _ in sections) != RUBRICS:
         raise ValueError(f'Неверный состав рубрик в {path.name}')
     return sections
+
+
+def fetch_editorial(today, destination):
+    """Fetch a dated manuscript from the optional editorial Google Doc."""
+    doc_id = os.environ.get('EDITORIAL_GOOGLE_DOC_ID', '').strip()
+    if not doc_id:
+        return False
+    try:
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', doc_id):
+            raise ValueError('Ожидался идентификатор Google Docs')
+        url = f'https://docs.google.com/document/d/{doc_id}/export?format=txt'
+        text = fetch(url).decode('utf-8-sig').strip()
+        header, _, manuscript = text.partition('\n')
+        if header.strip() != f'Восьмибитник {today}' or not manuscript.startswith('# '):
+            raise ValueError('Рукопись редакции ещё не готова на дату выпуска')
+        manuscript, end, extra = manuscript.rpartition('\nКонец выпуска')
+        if not end or extra.strip():
+            raise ValueError('Отсутствует отметка о завершении рукописи')
+        candidate = destination.with_suffix('.pending')
+        try:
+            candidate.write_text(manuscript.strip() + '\n', encoding='utf-8')
+            read_editorial(candidate)
+            candidate.replace(destination)
+        finally:
+            candidate.unlink(missing_ok=True)
+    except (OSError, ValueError) as error:
+        print(f'Рукопись Google Docs недоступна: {error}', flush=True)
+        return False
+    print(f'Принята рукопись редакции на {today}', flush=True)
+    return True
 
 
 def xhtml(title, body):
@@ -317,21 +348,29 @@ def main():
     shutil.copyfile(ROOT / PILOT, site / PILOT)
     editorial = ROOT / f'editorial-{now.date()}.txt'
     target = issues / f'{now.date()}-redaktsiya.epub'
-    if (not editorial.exists() and not target.exists()) or os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch':
-        from auto_editorial import generate
-        generated = site.parent / f'generated-{now.date()}.txt'
-        manuscript = generate(now)
-        generated.write_text(manuscript, encoding='utf-8')
-        generated_epub = build_epub(now, generated)
-        with ZipFile(io.BytesIO(generated_epub)) as epub:
-            if epub.testzip():
-                raise RuntimeError('Автоматический EPUB не прошёл проверку архива')
-        print(f'Автоматическая редакция и EPUB проверены: {len(manuscript.split())} слов', flush=True)
-        if not editorial.exists() and not target.exists():
-            target.write_bytes(generated_epub)
-    if not target.exists():
-        data = build_epub(now, editorial)
-        target.write_bytes(data)
+    manual = os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+    with tempfile.TemporaryDirectory() as work:
+        incoming = Path(work) / f'editorial-{now.date()}.txt'
+        if (manual or not target.exists()) and not editorial.exists() and fetch_editorial(now.date(), incoming):
+            editorial = incoming
+        if (not editorial.exists() and not target.exists()) or (manual and editorial != incoming):
+            from auto_editorial import generate
+            generated = Path(work) / f'generated-{now.date()}.txt'
+            manuscript = generate(now)
+            generated.write_text(manuscript, encoding='utf-8')
+            generated_epub = build_epub(now, generated)
+            with ZipFile(io.BytesIO(generated_epub)) as epub:
+                if epub.testzip():
+                    raise RuntimeError('Автоматический EPUB не прошёл проверку архива')
+            print(f'Автоматическая редакция и EPUB проверены: {len(manuscript.split())} слов', flush=True)
+            if not editorial.exists() and not target.exists():
+                target.write_bytes(generated_epub)
+        if not target.exists():
+            target.write_bytes(build_epub(now, editorial))
+        elif manual and editorial == incoming:
+            with ZipFile(io.BytesIO(build_epub(now, incoming))) as epub:
+                if epub.testzip():
+                    raise RuntimeError('EPUB редакции не прошёл проверку архива')
     with ZipFile(target) as epub:
         first = epub.infolist()[0]
         if first.filename != 'mimetype' or first.compress_type != ZIP_STORED or epub.testzip():

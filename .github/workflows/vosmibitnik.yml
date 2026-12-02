@@ -34,6 +34,7 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           REUSE_ARCHIVE: ${{ inputs.reuse_archive }}
+          EDITORIAL_GOOGLE_DOC_ID: ${{ secrets.EDITORIAL_GOOGLE_DOC_ID }}
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/press"

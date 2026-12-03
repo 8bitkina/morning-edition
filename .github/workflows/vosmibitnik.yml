@@ -7,6 +7,10 @@ on:
         description: Опубликовать из архива, если сегодняшний выпуск уже собран
         type: boolean
         default: false
+      replace_issue:
+        description: Заменить сегодняшний выпуск готовой рукописью ChatGPT из Google Docs
+        type: boolean
+        default: false
   schedule:
     # 06:55 in Moscow (UTC+3), every day.
     - cron: '55 3 * * *'
@@ -34,12 +38,15 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           REUSE_ARCHIVE: ${{ inputs.reuse_archive }}
+          REPLACE_ISSUE: ${{ inputs.replace_issue }}
           EDITORIAL_GOOGLE_DOC_ID: ${{ secrets.EDITORIAL_GOOGLE_DOC_ID }}
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/press"
           "$RUNNER_TEMP/press/bin/pip" install --only-binary=:all: Pillow==12.2.0
-          if [[ "$REUSE_ARCHIVE" == "true" ]]; then
+          if [[ "$REPLACE_ISSUE" == "true" ]]; then
+            "$RUNNER_TEMP/press/bin/python" build_issue.py --output _site --replace-issue
+          elif [[ "$REUSE_ARCHIVE" == "true" ]]; then
             env GITHUB_EVENT_NAME=archive "$RUNNER_TEMP/press/bin/python" build_issue.py --output _site
           else
             "$RUNNER_TEMP/press/bin/python" build_issue.py --output _site

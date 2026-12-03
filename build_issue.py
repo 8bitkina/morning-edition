@@ -335,6 +335,8 @@ def write_catalog(site, now):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--replace-issue', action='store_true',
+                        help='Пересобрать сегодняшний выпуск из готовой рукописи Google Docs')
     args = parser.parse_args()
     site = args.output.resolve()
     if site == ROOT or site in ROOT.parents:
@@ -351,9 +353,17 @@ def main():
     manual = os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
     with tempfile.TemporaryDirectory() as work:
         incoming = Path(work) / f'editorial-{now.date()}.txt'
-        if (manual or not target.exists()) and not editorial.exists() and fetch_editorial(now.date(), incoming):
+        if args.replace_issue:
+            if not fetch_editorial(now.date(), incoming):
+                parser.error('Для замены выпуска нужна готовая рукопись за сегодня')
+            data = build_epub(now, incoming)
+            with ZipFile(io.BytesIO(data)) as epub:
+                if epub.testzip():
+                    raise ValueError('Новая редакция не прошла проверку EPUB')
+            target.write_bytes(data)
+        elif (manual or not target.exists()) and not editorial.exists() and fetch_editorial(now.date(), incoming):
             editorial = incoming
-        if (not editorial.exists() and not target.exists()) or (manual and editorial != incoming):
+        if not args.replace_issue and ((not editorial.exists() and not target.exists()) or (manual and editorial != incoming)):
             from auto_editorial import generate
             generated = Path(work) / f'generated-{now.date()}.txt'
             manuscript = generate(now)

@@ -2,12 +2,18 @@
 <feed xmlns="http://www.w3.org/2005/Atom" xml:lang="ru">
   <id>https://8bitkina.github.io/morning-edition/catalog.xml</id>
   <title>Восьмибитник</title>
-  <updated>2026-12-24T10:58:07+00:00</updated>
+  <updated>2026-12-25T11:09:39+00:00</updated>
   <author>
     <name>Восьмибитник</name>
   </author>
   <link rel="self" href="https://8bitkina.github.io/morning-edition/catalog.xml" type="application/atom+xml;profile=opds-catalog;kind=acquisition" />
   <link rel="start" href="https://8bitkina.github.io/morning-edition/catalog.xml" type="application/atom+xml;profile=opds-catalog;kind=acquisition" />
+  <entry>
+    <id>urn:uuid:1193d53c-ced1-5eb4-b755-079b348f10a6</id>
+    <title>Восьмибитник — 25.12.2026 · редакция</title>
+    <updated>2026-12-25T08:00:00+03:00</updated>
+    <link rel="http://opds-spec.org/acquisition/open-access" href="https://8bitkina.github.io/morning-edition/issues/2026-12-25-redaktsiya.epub" type="application/epub+zip" />
+  </entry>
   <entry>
     <id>urn:uuid:d7c27938-3ce5-5378-ac01-0822ae4f846b</id>
     <title>Восьмибитник — 24.12.2026 · редакция</title>
